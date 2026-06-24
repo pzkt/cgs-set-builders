@@ -57,7 +57,7 @@ For a better understanding of these fields, read the [rules document](https://do
 |-|-|-|
 |**Magic: the Gathering** | https://moxfield.com|Download > Copy Plain Text|
 |**Pokémon**|https://my.limitlesstcg.com/builder|Share > Copy as Text|
-|**Yu-Hi-Oh!**|https://ygoprodeck.com/deckbuilder|Download Cube (.csv)|
+|**Yu-Gi-Oh!**|https://ygoprodeck.com/deckbuilder|Download Cube (.csv)|
 ## how to use
 1. Download this repository
 2. Navigate to where you downloaded it
