@@ -307,6 +307,9 @@ def main():
 					(item for item in set_data if item.get("ptcgoCode", None) == set_code),
 					None
 				)
+				if result is None:
+					# allow set ids (e.g. "swsh45") in place of set codes
+					result = next((item for item in set_data if item.get("id") == set_code), None)
 
 				if result is None:
 					raise LookupError(f"no set found for code {line_arr[-2]}")
