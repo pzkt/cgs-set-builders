@@ -1,37 +1,124 @@
-import logging
-import json
-import re
-from tcgdexsdk import TCGdex
 import asyncio
+import json
+import logging
 import os
+import re
 import sys
+
+from tcgdexsdk import TCGdex
 
 if "INFO" in sys.argv:
 	logging.getLogger().setLevel(logging.INFO)
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
 
-async def getCard(name):
-	return await tcgdex.card.get(name)
-
-def build_code(result, card_set, line_arr, padding, suffix):
-	number = line_arr[-1]
-	number = number.zfill(padding)
-	code = card_set + "-" + number + suffix
-	if "prefix" in result:
-		code = card_set + "-" + result["prefix"] + number
-	return code
-
-
-VALID_SUPERTYPES = {
-	"Prism Star",
-	"ex",
-	"Lv.X",
-	"EX",
-	"Ace SPEC",
-	"Basic",
-	"Special"
+INPUT_SET_CODES = {
+	"SMP": "PR-SM",
 }
+
+TCGDEX_SET_IDS = {
+	"swsh45": "swsh4.5",
+	"swsh45sv": "swsh4.5sv",
+	"swsh35": "swsh3.5",
+}
+
+
+def parse_card_number(raw_number):
+	value = str(raw_number).strip()
+	if not value:
+		raise ValueError("Card number is empty.")
+
+	match = re.fullmatch(r"([A-Za-z]*)(\d+)([A-Za-z]*)", value)
+	if match is None:
+		raise ValueError(f"Invalid card number: {raw_number!r}")
+
+	prefix, number, suffix = match.groups()
+	if suffix.lower() == "end":
+		raise ValueError(f"Invalid card suffix 'end' for number {raw_number!r}.")
+	return prefix, number, suffix
+
+
+def build_code(result, card_set, line_arr, padding=3, suffix=""):
+	if suffix and suffix.lower() == "end":
+		raise ValueError(f"Invalid card suffix {suffix!r}; 'end' is not a valid Pokémon card ID suffix.")
+
+	raw_number = line_arr[-1].strip()
+	number_prefix, number, number_suffix = parse_card_number(raw_number)
+
+	combined_suffix = (number_suffix + suffix).strip()
+	if padding > 0 and len(number) < padding:
+		number = number.zfill(padding)
+
+	final_code = f"{card_set}-{number_prefix}{number}{combined_suffix}"
+	if result.get("prefix"):
+		final_code = f"{card_set}-{result['prefix']}{number_prefix}{number}{combined_suffix}"
+
+	return final_code
+
+
+def generate_card_candidates(result, card_set, line_arr, max_padding=4):
+	raw_number = line_arr[-1].strip()
+	number_prefix, number, letter_suffix = parse_card_number(raw_number)
+
+	candidate_numbers = []
+	for width in range(len(number), max_padding + 1):
+		candidate_numbers.append(number.zfill(width))
+	candidate_numbers = list(dict.fromkeys(candidate_numbers))
+	if not candidate_numbers:
+		candidate_numbers = [number]
+
+	for candidate_number in candidate_numbers:
+		for extra_suffix in ("", "a", "b"):
+			combined_suffix = f"{letter_suffix}{extra_suffix}"
+			if combined_suffix.lower() == "end":
+				continue
+			yield build_code(result, card_set, [*line_arr[:-1], f"{number_prefix}{candidate_number}{combined_suffix}"], padding=0)
+
+
+async def getCard(tcgdex_client, name):
+	return await tcgdex_client.card.get(name)
+
+
+# Original card type ("type" field), keyed by TCGdex category
+CARD_TYPES = {
+	"Pokemon": "Pokémon",
+	"Trainer": "Trainer",
+	"Energy": "Energy",
+}
+
+# Pokémon supertype "Category": the evolution stage, keyed by TCGdex stage
+POKEMON_STAGES = {
+	"Basic": "Basic",
+	"Stage1": "Stage 1",
+	"Stage2": "Stage 2",
+	"VSTAR": "VSTAR",
+	"VMAX": "VMAX",
+	"V-UNION": "V-UNION",
+	"MEGA": "Mega",
+	"BREAK": "BREAK",
+	"LEVEL-UP": "Lv.X",
+	"Restored": "Restored",
+}
+
+# Pokémon supertype "Rulebox": stages that are rule-box mechanics themselves
+RULEBOX_STAGES = {
+	"VSTAR": "VSTAR",
+	"VMAX": "VMAX",
+	"V-UNION": "V-UNION",
+	"BREAK": "BREAK",
+	"LEVEL-UP": "Lv.X",
+}
+
+# Pokémon supertype "Rulebox": TCGdex name suffixes
+RULEBOX_SUFFIXES = {
+	"ex": ["ex"],
+	"EX": ["EX"],
+	"GX": ["GX"],
+	"TAG TEAM-GX": ["TAG TEAM", "GX"],
+	"V": ["V"],
+}
+
+RULE_BOX = "Rule Box"
 
 VALID_TRAINER_SUBTYPES = {
 	"Item",
@@ -39,6 +126,39 @@ VALID_TRAINER_SUBTYPES = {
 	"Tool",
 	"Stadium"
 }
+
+
+def pokemon_category(card):
+	stage = getattr(card, "stage", None)
+	if stage in POKEMON_STAGES:
+		return [POKEMON_STAGES[stage]]
+	# Some older cards (e.g. Sun & Moon GX) have no stage in TCGdex:
+	# without a pre-evolution they can only be Basic.
+	if stage is None and not getattr(card, "evolveFrom", None):
+		return ["Basic"]
+	return []
+
+
+def pokemon_rulebox(card):
+	stage = getattr(card, "stage", None)
+	suffix = getattr(card, "suffix", None)
+	name = getattr(card, "name", "") or ""
+
+	if stage in RULEBOX_STAGES:
+		mechanics = [RULEBOX_STAGES[stage]]
+	elif suffix in RULEBOX_SUFFIXES:
+		mechanics = list(RULEBOX_SUFFIXES[suffix])
+	elif name.startswith("Radiant "):
+		mechanics = ["Radiant"]
+	else:
+		return []
+
+	return [RULE_BOX, *mechanics]
+
+
+def is_prism_star(card, line):
+	name = getattr(card, "name", "") or ""
+	return "Prism Star" in line or "◇" in name or "◇" in line
 
 
 def buildData(card, line):
@@ -57,7 +177,6 @@ def buildData(card, line):
 		data["small-img"] = "NONE"
 		data["large-img"] = "NONE"
 
-	
 	match card.stage:
 		case "Basic":
 			data["rank"] = 0
@@ -104,7 +223,6 @@ def buildData(card, line):
 	else:
 		data["def"] = int(card.hp) / 10
 
-
 	if card.attacks is None:
 		data["dmg"] = 0
 	else:
@@ -116,12 +234,7 @@ def buildData(card, line):
 		]
 		data["dmg"] = max(damage_numbers) / 10 if damage_numbers else 0
 
-
-	data["grouping"] = []
-
 	type_tags = []
-
-	card_stage = getattr(card, 'stage', None)
 	card_category = getattr(card, 'category', None)
 
 	if card_category == 'Pokemon':
@@ -135,81 +248,105 @@ def buildData(card, line):
 
 	data['types'] = list(dict.fromkeys(type_tags))
 
-	# Supertype
-	supertypes = []
-	if "ace spec" in card.rarity.lower():
-		supertypes.append('Ace SPEC')
+	# Original card type: Pokémon / Trainer / Energy
+	data["type"] = [CARD_TYPES[card_category]] if card_category in CARD_TYPES else []
 
-	if card_category == 'Energy':
-		if card.energyType == 'Special':
+	# Supertypes
+	supertypes = []
+	if card_category == "Pokemon":
+		supertypes += pokemon_category(card)
+		supertypes += pokemon_rulebox(card)
+
+	# Ace SPEC is mostly Trainers, but a few Energy cards are Ace SPEC too
+	rarity = getattr(card, "rarity", None) or ""
+	if "ace spec" in rarity.lower():
+		supertypes.append("Ace SPEC")
+
+	if card_category == "Energy":
+		energy_type = getattr(card, "energyType", None)
+		if energy_type == "Special":
 			supertypes.append("Special")
-		elif card.energyType == "Normal":
+		elif energy_type == "Normal":
 			supertypes.append("Basic")
-	
-	if "Prism Star" in line:
+
+	if is_prism_star(card, line):
 		supertypes.append("Prism Star")
 
-	data["supertype"] = supertypes
+	data["supertype"] = list(dict.fromkeys(supertypes))
 
-	# Subtype
+	# Subtypes (read by the website from "grouping"): Trainer kinds only
 	subtypes = []
-	if card_category == "Trainer" and card.trainerType:
-		subtypes.append(card.trainerType)
+	trainer_type = getattr(card, "trainerType", None)
+	if card_category == "Trainer" and trainer_type in VALID_TRAINER_SUBTYPES:
+		subtypes.append(trainer_type)
 
-	data["Subtype"] = subtypes
-
+	data["grouping"] = subtypes
 	return data
 
-with open(os.path.join(script_dir, 'data/pokemonSetInfo.json'), 'r') as file:
-	data = json.load(file)
 
-tcgdex = TCGdex()
+def main():
+	with open(os.path.join(script_dir, 'data/pokemonSetInfo.json'), 'r', encoding='utf-8') as file:
+		set_data = json.load(file)
 
-with open(os.path.join(script_dir,'..', 'input.txt'), 'r') as file:
+	tcgdex = TCGdex()
 	output = []
-	output_path = os.path.join(script_dir,'..', 'output.json')
+	skipped_cards = []
+	output_path = os.path.join(script_dir, '..', 'output.json')
 
-	for line in file:
-		line_arr = line.strip().split()
-		if len(line_arr) < 4:
-			continue
+	with open(os.path.join(script_dir, '..', 'input.txt'), 'r', encoding='utf-8') as file:
+		for line in file:
+			line_arr = line.strip().split()
+			if len(line_arr) < 4:
+				continue
 
-		logging.info(f'processing line: {line}')
+			logging.info(f'processing line: {line}')
 
-		result = next(
-			(item for item in data if item.get("ptcgoCode", None) == line_arr[-2]),
-			None
+			try:
+				set_code = INPUT_SET_CODES.get(line_arr[-2], line_arr[-2])
+				result = next(
+					(item for item in set_data if item.get("ptcgoCode", None) == set_code),
+					None
+				)
+
+				if result is None:
+					raise LookupError(f"no set found for code {line_arr[-2]}")
+
+				if result["id"] == "smp":
+					result = {**result, "prefix": "SM"}
+
+				card_set = TCGDEX_SET_IDS.get(result["id"], result["id"])
+				card = None
+				last_error = None
+
+				for candidate in generate_card_candidates(result, card_set, line_arr):
+					try:
+						logging.info(f"trying to fetch: {candidate}")
+						card = asyncio.run(getCard(tcgdex, candidate))
+						if card is not None:
+							break
+					except Exception as exc:
+						last_error = exc
+						logging.info(f"card not found for {candidate}: {exc}")
+
+				if card is None:
+					reason = f"no card matched any generated ID for set {line_arr[-2]}"
+					if last_error is not None:
+						reason += f" (last lookup error: {last_error})"
+					raise LookupError(reason)
+
+				output.append(buildData(card, line))
+			except Exception as exc:
+				skipped_cards.append(f"{line.strip()} ({exc})")
+
+	with open(output_path, 'w', encoding='utf-8') as out_file:
+		json.dump(output, out_file, indent=2)
+	if skipped_cards:
+		raise RuntimeError(
+			f"Built {len(output)} cards; skipped {len(skipped_cards)} card(s):\n- "
+			+ "\n- ".join(skipped_cards)
 		)
+	logging.info("-- all cards built - no errors --")
 
-		if result is None:
-			raise NotImplementedError(f"no set: {line_arr[-2]} found in pokemonSetInfo.json for: card {line}")
 
-		card_set = result["id"]
-
-		card = None
-		for suffix in ["","a", "b","end"]:
-			for i in range(5):
-				try: 
-					logging.info(f"trying to fetch: {build_code(result, card_set, line_arr, i,suffix)}")
-					card = asyncio.run(getCard(build_code(result, card_set, line_arr, i,suffix)))
-					break
-				except:
-					logging.info(f"adding more padding (now: {i})")
-				if i == 4 and suffix == "end":
-					raise ConnectionError(f"Failed to fetch card for id: {build_code(result, card_set, line_arr, i, suffix)} \n from line: {line}")
-			if card is not None:
-				break
-			logging.info(f"testing other suffix")
-
-		if card is None:
-			continue
-
-		final_data = buildData(card, line)
-		output.append(final_data)
-
-	try:
-		with open(output_path, 'w') as out_file:
-			json.dump(output, out_file, indent=2)
-		logging.info(f"-- all cards built - no errors --")
-	except Exception:
-		raise BaseException("couldn't write to output file :(")
+if __name__ == "__main__":
+	main()

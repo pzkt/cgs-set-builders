@@ -15,8 +15,10 @@ The cgs json set format is just a json  array of card objects. The card objects 
 |colors|string[]|card color, such as element, magic color, etc.|
 |def|number|defence value, such as health, hp, resistance, shield, etc.|
 |dmg|number|damage value, such as strength, attack, etc.|
-|grouping|string[]|categories, cards can be a part of|
+|grouping|string[]|subtypes: categories, cards can be a part of|
 |types|string[]|more general category, mainly summon, backrow and resource|
+|type|string[]|the game's own card type, such as Monster/Spell/Trap or Pokémon/Trainer/Energy|
+|supertype|string[]|supertypes, such as Effect/Fusion, Legendary/Basic or Stage 1/Rule Box/Ace SPEC|
 
 an example card could look like this
 ```json
@@ -37,11 +39,11 @@ an example card could look like this
         "def": 1.2,
         "cost": 0,
         "game-id": "Yu-Gi-Oh!",
-        "subtype":[
-            "Insect"
-        ],
         "types": [
             "summon"
+        ],
+        "type": [
+            "Monster"
         ],
         "supertype": [
             "Effect",
@@ -57,7 +59,7 @@ For a better understanding of these fields, read the [rules document](https://do
 |-|-|-|
 |**Magic: the Gathering** | https://moxfield.com|Download > Copy for Moxfield|
 |**Pokémon**|https://my.limitlesstcg.com/builder|Share > Copy as Text|
-|**Yu-Hi-Oh!**|https://ygoprodeck.com/deckbuilder|Download Cube (.csv)|
+|**Yu-Gi-Oh!**|https://ygoprodeck.com/deckbuilder|Download Cube (.csv)|
 ## how to use
 1. Download this repository
 2. Navigate to where you downloaded it
