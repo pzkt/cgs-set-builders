@@ -5,6 +5,7 @@ import re
 import os
 import sys
 import time
+from urllib.parse import urlparse
 
 if "INFO" in sys.argv:
 	logging.getLogger().setLevel(logging.INFO)
@@ -55,9 +56,7 @@ VALID_TYPES = {
     "Kindred"
 }
 
-# =========================================================
 # CACHE
-# =========================================================
 
 def load_cache():
     if os.path.exists(CACHE_FILE):
@@ -76,9 +75,7 @@ def save_cache(cache):
     except Exception as e:
         logging.info(f"[CACHE ERROR] Could not save cache: {e}")
 
-# =========================================================
 # INPUT PARSING
-# =========================================================
 
 def parse_line(line):
     match = re.match(r"\d+\s+(.+?)\s+\(([^)]+)\)\s+(.+)", line)
@@ -92,9 +89,7 @@ def parse_line(line):
 
     return name, set_code, collector_number
 
-# =========================================================
 # SCRYFALL FETCHING
-# =========================================================
 
 HEADERS = {
     'User-Agent': 'CardGameSingularityApp',
@@ -154,13 +149,12 @@ def fetch_card(name, set_code, collector_number, cache, retries=3):
 
     return None
 
-# =========================================================
 # CARD NORMALIZATION
-# =========================================================
 
 def normalize_card_data(data):
 
-    backside_url = ""
+    backside_normal = ""
+    backside_small = ""
 
     # Double-faced / transform cards
     if "card_faces" in data and isinstance(data["card_faces"], list):
@@ -174,10 +168,15 @@ def normalize_card_data(data):
 
             backside = data["card_faces"][1]
 
-            backside_url = (
+            backside_normal = (
                 backside.get("image_uris", {})
-                .get("large", "")
-            )
+                .get("normal", "")
+         )
+
+            backside_small = (
+                backside.get("image_uris", {})
+                .get("small", "")
+        )
 
         return {
             "name": face.get("name", data.get("name")),
@@ -191,7 +190,8 @@ def normalize_card_data(data):
                 else data.get("colors", [])
             ),
             "cmc": data.get("cmc", 0),
-            "backside_url": backside_url
+            "backside_normal": backside_normal,
+            "backside_small": backside_small
         }
 
     return {
@@ -202,12 +202,11 @@ def normalize_card_data(data):
         "image_uris": data.get("image_uris", {}),
         "colors": data.get("colors", []),
         "cmc": data["cmc"],
-        "backside_url": ""
+        "backside_normal": "",
+        "backside_small": ""
     }
 
-# =========================================================
 # TYPE PARSING
-# =========================================================
 
 def normalize_type_line(type_line):
     return (
@@ -260,9 +259,7 @@ def extract_grouping(type_line):
 
     return [s.strip() for s in subtypes.split()]
 
-# =========================================================
 # POWER / TOUGHNESS
-# =========================================================
 
 def parse_pt(value):
 
@@ -278,9 +275,34 @@ def parse_pt(value):
     except ValueError:
         return 0
 
-# =========================================================
+
+
+DOWNLOAD_IMAGES = True
+IMAGE_ROOT = script_dir
+NORMAL_IMAGE_DIR = os.path.join(IMAGE_ROOT,"normal")
+SMALL_IMAGE_DIR = os.path.join(IMAGE_ROOT,"small")
+IMAGE_DOWNLOAD_DELAY = 0.3
+os.makedirs(NORMAL_IMAGE_DIR, exist_ok=True)
+os.makedirs(SMALL_IMAGE_DIR, exist_ok=True)
+
+def download_image(url,dest):
+    if (not DOWNLOAD_IMAGES) or (not url):
+        return
+    name=os.path.basename(urlparse(url).path)
+    out=os.path.join(dest,name)
+    if os.path.exists(out):
+        return
+    try:
+        time.sleep(IMAGE_DOWNLOAD_DELAY)
+        r=requests.get(url,headers=HEADERS,timeout=30,stream=True)
+        r.raise_for_status()
+        with open(out,"wb") as f:
+            for c in r.iter_content(65536):
+                if c:f.write(c)
+    except Exception as e:
+        logging.info(f"[IMG FAIL] {url} -> {e}")
+
 # MAIN
-# =========================================================
 
 def main():
 
@@ -350,9 +372,10 @@ def main():
                 "name": data["name"],
                 "colors": colors,
                 "grouping": grouping,
-                "large-img": data["image_uris"].get("large", ""),
-                "small-img": data["image_uris"].get("small", ""),
-                "backside-url": data.get("backside_url", ""),
+                "large-img": os.path.join("normal", os.path.basename(urlparse(data["image_uris"].get("normal", "")).path)),
+                "small-img": os.path.join("small", os.path.basename(urlparse(data["image_uris"].get("small", "")).path)),
+                "backside-normal": data.get("backside_normal", ""),
+                "backside-small": data.get("backside_small", ""),
                 "rank": cmc,
                 "dmg": power,
                 "def": toughness,
@@ -362,6 +385,12 @@ def main():
                 "Type": card_types,
                 "Supertype": supertypes
             }
+
+            download_image(data["image_uris"].get("normal",""), NORMAL_IMAGE_DIR)
+            download_image(data["image_uris"].get("small",""), SMALL_IMAGE_DIR)
+
+            download_image(data.get("backside_normal", ""), NORMAL_IMAGE_DIR)
+            download_image(data.get("backside_small", ""), SMALL_IMAGE_DIR)
 
             cards.append(card)
 
@@ -382,7 +411,6 @@ def main():
     logging.info(f"\nExported {len(cards)} Magic cards.")
     logging.info(f"Cache saved to: {CACHE_FILE}")
 
-# =========================================================
 
 if __name__ == "__main__":
     main()
