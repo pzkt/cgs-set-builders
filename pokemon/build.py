@@ -190,7 +190,15 @@ def buildData(card, line):
 	if card.category == "Trainer":
 		data["rank"] = "trainer"
 
+	# TCGdex gives some Energy cards the stage "Basic", but Energy never has a numeric rank
+	if card.category == "Energy":
+		data["rank"] = "rankless"
+
 	types = card.types
+	# TCGdex has no type for some basic Energy cards (e.g. hgss1-118): take it from the name
+	if not types and card.category == "Energy" and getattr(card, "energyType", None) == "Normal":
+		types = [word for word in card.name.split() if word != "Energy"]
+
 	colors = []
 
 	if types:

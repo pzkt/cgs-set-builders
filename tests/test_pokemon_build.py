@@ -74,6 +74,11 @@ class TypeFieldTests(unittest.TestCase):
 
     def test_energy(self):
         self.assertEqual(build(category="Energy", energyType="Normal", stage="Basic")["supertype"], ["Basic"])
+        self.assertEqual(build(category="Energy", energyType="Normal", stage="Basic")["rank"], "rankless")
+        d = build(category="Energy", energyType="Normal", name="Lightning Energy", types=None)
+        self.assertEqual(d["colors"], ["white"])
+        d = build(category="Energy", energyType="Special", name="Draw Energy", types=None)
+        self.assertEqual(d["colors"], ["colorless"])
         d = build(category="Energy", energyType="Special", rarity=None)
         self.assertEqual(d["type"], ["Energy"])
         self.assertEqual(d["supertype"], ["Special"])
